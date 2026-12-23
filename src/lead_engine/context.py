@@ -24,6 +24,7 @@ class Context:
         policy.configure(self.settings)
         self.transport = transport
         self.dry_run = dry_run
+        self.list_id = None          # set on the copy a lead list is sourced with (lists.scoped)
         self.allow_upgrade = False   # only `init` and `migrate` may change an existing database's tables
 
     @cached_property

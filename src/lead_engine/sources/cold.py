@@ -220,7 +220,8 @@ def source_engineers(ctx, run, limit: int) -> int:
     category = ctx.settings.get("sourcing.people_category", "people")
     queries = _queries(ctx, "engineer")
     # continue where the last run stopped, so repeated runs reach new people
-    start = int(db.get_cursor(ctx.con, "exa_people", "engineer_query") or 0) % len(queries)
+    ckey = db.cursor_key(ctx, "engineer_query")
+    start = int(db.get_cursor(ctx.con, "exa_people", ckey) or 0) % len(queries)
     queries = queries[start:] + queries[:start]
     per_query = int(ctx.settings.get("sourcing.engineer_per_query", 5))
     num = int(ctx.settings.get("sourcing.engineer_results_per_search", 25))
@@ -229,7 +230,7 @@ def source_engineers(ctx, run, limit: int) -> int:
         if added >= limit:
             break
         used += 1
-        db.set_cursor(ctx.con, "exa_people", "engineer_query", str((start + used) % len(queries)))
+        db.set_cursor(ctx.con, "exa_people", ckey, str((start + used) % len(queries)))
         from_this_query = 0
         results = _search(ctx, run, q, num_results=num, category=category, include_text=True)
         mobility.prefetch_schools(ctx, [(e.get("properties") or {}) for r in results
@@ -247,6 +248,7 @@ def source_engineers(ctx, run, limit: int) -> int:
                 continue
             if db.find_person_by_identifier(ctx.con, "linkedin", prof["url"]) or \
                     db.find_person_by_identifier(ctx.con, "exa", prof["url"]):
+                run.repeats += 1
                 continue                  # already sourced; don't spend on evidence again
             allowed = engineer_companies(ctx)
             if allowed and prof["company"] not in allowed:
@@ -264,7 +266,7 @@ def source_engineers(ctx, run, limit: int) -> int:
                 continue
             from_this_query += 1
             id_type = "linkedin" if "linkedin.com/in/" in prof["url"] else "exa"
-            pid = resolve_person(ctx.con, [(id_type, prof["url"])], prof["name"], segment="engineer",
+            pid = resolve_person(ctx.con, [(id_type, prof["url"])], prof["name"], segment="engineer", list_id=ctx.list_id,
                                  group_source="cold", primary_employer=prof["company"],
                                  employer_domain=COMPANIES[prof["company"]], title=prof["headline"][:120],
                                  us_located=loc, country="US" if loc == 1 else None)
@@ -294,7 +296,7 @@ def source_engineers(ctx, run, limit: int) -> int:
             ctx.con.commit()
             added += 1
             run.ok += 1
-    db.set_cursor(ctx.con, "exa_people", "engineer_query", str((start + used) % len(queries)))
+    db.set_cursor(ctx.con, "exa_people", ckey, str((start + used) % len(queries)))
     ctx.con.commit()
     return added
 
@@ -374,7 +376,8 @@ def _ingest_founder(ctx, run, art: dict, raw: dict, room: int) -> int:
                 run.skipped += 1
                 continue
         pid = resolve_person(ctx.con, [("founder_key", _key(f["name"], rec["company"]))], f["name"],
-                             segment="founder", group_source="cold", primary_employer=rec["company"],
+                             segment="founder", group_source="cold", list_id=ctx.list_id,
+                             primary_employer=rec["company"],
                              title=(f.get("title") or "Founder")[:80], us_located=floc,
                              country=rec.get("location"))
         if move:
@@ -399,7 +402,7 @@ def _ingest_creator(ctx, run, art: dict, raw: dict, room: int) -> int:
     for rec in recs[:room]:
         loc = us_located(rec.get("location"))
         pid = resolve_person(ctx.con, [("creator_key", _key(rec["name"], rec.get("discipline", "")))],
-                             rec["name"], segment="creator", group_source="cold",
+                             rec["name"], segment="creator", group_source="cold", list_id=ctx.list_id,
                              title=rec.get("discipline"), us_located=loc, country=rec.get("location"))
         outlet = urllib.parse.urlparse(art.get("url", "")).netloc.removeprefix("www.")
         db.add_signal(ctx.con, pid, "press", outlet, art.get("url"), evidence_text=rec["achievement"],
@@ -500,10 +503,10 @@ def _clean_person_name(name: str) -> str:
 
 
 def _funding_evidence(ctx, run, company: str, founder: str = "") -> dict | None:
-    """A dated news article saying this company raised money (last 18 months). With `founder`, the
+    """A dated news article saying this company raised money (last 18 months by default). With `founder`, the
     article must also name them (live test: same-name companies and look-alike headlines got through)."""
     for r in _search(ctx, run, f'"{company}" raises funding round', num_results=3, include_text=True,
-                     start_published_date=_since(540)):
+                     start_published_date=_since(int(ctx.settings.get("sourcing.founder_funding_days", 540)))):
         title, text = _clean_title(r.get("title")), (r.get("text") or "")[:6000]
         blob = f"{title} {text}"
         squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())  # noqa: E731 - "StackAI" == "Stack AI"
@@ -525,7 +528,8 @@ def source_founders_people(ctx, run, limit: int) -> int:
     the paid funding search."""
     category = ctx.settings.get("sourcing.people_category", "people")
     queries = list(ctx.settings.get("sourcing.queries.founder_people", []) or FOUNDER_QUERIES)
-    start = int(db.get_cursor(ctx.con, "exa_people", "founder_query") or 0) % len(queries)
+    ckey = db.cursor_key(ctx, "founder_query")
+    start = int(db.get_cursor(ctx.con, "exa_people", ckey) or 0) % len(queries)
     queries = queries[start:] + queries[:start]
     num = int(ctx.settings.get("sourcing.founder_results_per_search", 25))
     require_funding = bool(ctx.settings.get("sourcing.founder_require_funding", True))
@@ -534,7 +538,7 @@ def source_founders_people(ctx, run, limit: int) -> int:
         if added >= limit:
             break
         used += 1
-        db.set_cursor(ctx.con, "exa_people", "founder_query", str((start + used) % len(queries)))
+        db.set_cursor(ctx.con, "exa_people", ckey, str((start + used) % len(queries)))
         results = _search(ctx, run, q, num_results=num, category=category, include_text=True)
         people = [(r, e.get("properties") or {}) for r in results for e in (r.get("entities") or [])
                   if e.get("type") == "person"]
@@ -550,6 +554,7 @@ def source_founders_people(ctx, run, limit: int) -> int:
                 run.skipped += 1
                 continue
             if db.find_person_by_identifier(ctx.con, "linkedin", url) or db.find_person_by_identifier(ctx.con, "exa", url):
+                run.repeats += 1
                 continue
             company = job["company"]["name"].strip()
             loc = us_located(job.get("location") or props.get("location"))
@@ -567,7 +572,8 @@ def source_founders_people(ctx, run, limit: int) -> int:
                 continue
             id_type = "linkedin" if "linkedin.com/in/" in url else "exa"
             pid = resolve_person(ctx.con, [(id_type, url), ("founder_key", _key(name, company))], name,
-                                 segment="founder", group_source="cold", primary_employer=company,
+                                 segment="founder", group_source="cold", list_id=ctx.list_id,
+                                 primary_employer=company,
                                  title=(job.get("title") or "Founder")[:80], us_located=1,
                                  country=job.get("location"))
             if move:

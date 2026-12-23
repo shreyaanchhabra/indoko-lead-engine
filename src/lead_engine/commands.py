@@ -256,9 +256,41 @@ def cmd_run_daily(ctx, args, run):
 
 
 # ---------------- cold sourcing and scoring ----------------
-@command("source", "Find people for one cold group (Exa, or OpenAlex for researchers)")
+def _source_lists(ctx, args, run) -> int:
+    from . import lists
+    from .runtime import Run
+
+    if args.field or args.via or args.save_articles or args.extractions:
+        print("--field, --via and the article options are for --group; a list has its own search settings")
+        return 2
+    if args.list:
+        try:
+            print(lists.source_list(ctx, run, lists.require(ctx.con, args.list), args.limit))
+        except lists.ListError as exc:
+            print(exc)
+            return 2
+        return 0
+    rows = lists.all_lists(ctx.con)
+    if not rows:
+        print("no lead lists yet: lead-engine lists apply lists.example.toml")
+    for row in rows:   # each list is its own recorded run, and one failing doesn't stop the others
+        try:
+            with Run(ctx.con, "source", row["list_id"]) as sub:
+                print(lists.source_list(ctx, sub, row, args.limit))
+            run.ok += 1
+        except Exception as exc:
+            run.failed += 1
+            run.note(f"{row['name']} failed: {type(exc).__name__}: {exc}")
+            print(f"{row['name']}: FAILED ({type(exc).__name__}: {exc})")
+    return 1 if run.failed else 0
+
+
+@command("source", "Find people for one lead list, for every active list, or for one group")
 def cmd_source(ctx, args, run):
     from .sources import cold
+
+    if getattr(args, "list", None) or getattr(args, "all_lists", False):
+        return _source_lists(ctx, args, run)
 
     limit = args.limit or int(ctx.settings.get("pilot.per_group_limit", 100))
     if ctx.dry_run:
@@ -283,13 +315,17 @@ def cmd_source(ctx, args, run):
         print(f"{args.group}: {n} people imported from {len(arts)} articles ({run.skipped} articles yielded nobody verifiable)")
         return 0
     n = cold.source(ctx, run, args.group, limit, args.field, args.via)
-    print(f"{args.group}: {n} people added or updated (cost ~${run.cost_usd:.2f}, skipped {run.skipped})")
+    print(f"{args.group}: {n} people added or updated (cost ~${run.cost_usd:.2f}, skipped {run.skipped}, "
+          f"already known {run.repeats})")
     return 0
 
 
 @configure("source")
 def _(p):
-    p.add_argument("--group", required=True, choices=["engineer", "founder", "researcher", "creator"])
+    which = p.add_mutually_exclusive_group(required=True)
+    which.add_argument("--list", help="a lead list by name: its own search, filters and weekly quota")
+    which.add_argument("--all-lists", action="store_true", help="every active lead list, each up to its weekly quota")
+    which.add_argument("--group", choices=["engineer", "founder", "researcher", "creator"])
     p.add_argument("--limit", type=int)
     p.add_argument("--field", help="researchers only: e.g. computer-science, biology, physics")
     p.add_argument("--via", choices=["patents", "sec_form_d", "exa", "exa_people"],
@@ -299,6 +335,46 @@ def _(p):
     p.add_argument("--max-articles", type=int)
     p.add_argument("--articles", help="founders/creators: saved articles file (with --extractions)")
     p.add_argument("--extractions", help="founders/creators: JSON {article url: extraction} to verify and import")
+
+
+# ---------------- lead lists ----------------
+@command("lists", "Show, save, pause, resume or retire lead lists")
+def cmd_lists(ctx, args, run):
+    from . import lists
+
+    con = ctx.con
+    if args.action != "show" and not args.target:
+        print(f"lists {args.action} needs a {'file' if args.action == 'apply' else 'list name'}")
+        return 2
+    try:
+        if args.action == "apply":
+            for name, what in lists.apply_file(con, Path(args.target)):
+                print(f"{what}: {name}")
+        elif args.action == "assign":
+            print(f"{lists.assign_unlisted(con, args.target)} people who were on no list are now on {args.target}")
+        elif args.action in ("pause", "resume", "retire"):
+            status = {"pause": "paused", "resume": "active", "retire": "retired"}[args.action]
+            lists.set_status(con, args.target, status)
+            print(f"{args.target}: {status}")
+        else:
+            print(f"{'list':42}{'group':12}{'status':9}{'this week':>11}{'people':>8}{'spent':>9}")
+            for r in lists.all_lists(con):
+                total = con.execute("SELECT COUNT(*) AS n FROM persons WHERE list_id=?", (r["list_id"],)).fetchone()["n"]
+                spent = con.execute("SELECT COALESCE(SUM(cost_usd),0) AS c FROM runs WHERE list_id=?", (r["list_id"],)).fetchone()["c"]
+                week = f"{lists.found_this_week(con, r['list_id'])}/{r['weekly_quota']}"
+                print(f"{r['name'][:41]:42}{r['segment']:12}{r['status']:9}{week:>11}{total:>8}{f'${spent:.2f}':>9}")
+    except (lists.ListError, FileNotFoundError) as exc:
+        print(exc)
+        return 2
+    run.ok += 1
+    return 0
+
+
+@configure("lists")
+def _(p):
+    p.add_argument("action", choices=["show", "apply", "pause", "resume", "retire", "assign"])
+    p.add_argument("target", nargs="?", help="a TOML file for apply (see lists.example.toml), otherwise a list name. "
+                   "`assign` puts the group's people who are on no list on this one")
 
 
 @command("score", "Score everyone in the cold groups (achievements only)")

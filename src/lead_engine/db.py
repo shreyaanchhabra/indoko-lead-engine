@@ -385,6 +385,11 @@ def get_cursor(con, source, ckey):
     return r["cursor"] if r else None
 
 
+def cursor_key(ctx, ckey: str) -> str:
+    """Each lead list keeps its own place in its searches; group runs keep the original key."""
+    return f"{ckey}@{ctx.list_id}" if ctx.list_id else ckey
+
+
 def set_cursor(con, source, ckey, cursor) -> None:
     con.execute("INSERT INTO crawl_cursors(source,ckey,cursor,updated_at) VALUES(?,?,?,?) "
                 "ON CONFLICT(source,ckey) DO UPDATE SET cursor=excluded.cursor, "

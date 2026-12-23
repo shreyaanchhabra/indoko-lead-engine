@@ -89,11 +89,13 @@ def lock_for(ctx):
 class Run:
     """Counts ok/failed/skipped items and cost for one command; written to `runs` on exit."""
 
-    def __init__(self, con, command: str):
+    def __init__(self, con, command: str, list_id: str | None = None):
         self.con = con
         self.command = command
         self.run_id = db.new_id("run")
+        self.list_id = list_id
         self.ok = self.failed = self.skipped = 0
+        self.repeats = 0     # people a search returned that we already had
         self.cost_usd = 0.0
         self.notes: list[str] = []
         self.exit_code = 0  # non-zero marks the run 'failed' so it never counts as a success
@@ -110,9 +112,9 @@ class Run:
         status = "error" if exc else ("failed" if self.exit_code else "ok")
         error = f"{exc_type.__name__}: {exc}" if exc else ("; ".join(self.notes) or None)
         self.con.execute("UPDATE runs SET finished_at=?, ok=?, failed=?, skipped=?, cost_usd=?, "
-                         "status=?, error=? WHERE run_id=?",
+                         "status=?, error=?, repeats=?, list_id=? WHERE run_id=?",
                          (db.now(), self.ok, self.failed, self.skipped, round(self.cost_usd, 4),
-                          status, error, self.run_id))
+                          status, error, self.repeats, self.list_id, self.run_id))
         self.con.commit()
         log.info("%s: ok=%d failed=%d skipped=%d cost=$%.2f status=%s", self.command, self.ok,
                  self.failed, self.skipped, self.cost_usd, status)

@@ -130,7 +130,7 @@ def ingest(ctx, rec: dict, filing_url: str, filed: str, per_company: int = 2) ->
     for p in [p for p in rec["people"] if "Executive Officer" in p["relationships"]][:per_company]:
         name = title_case(p["name"])
         pid = resolve_person(ctx.con, [("founder_key", f"{name.lower()}|{company.lower()}")], name,
-                             segment="founder", group_source="cold", primary_employer=company,
+                             segment="founder", group_source="cold", list_id=ctx.list_id, primary_employer=company,
                              title="Executive Officer", us_located=1,
                              country=f"{title_case(rec['city'])}, {rec['state']}".strip(", "))
         db.add_signal(ctx.con, pid, "funding", str(rec["amount_sold"]), filing_url, evidence_text=fact,

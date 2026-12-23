@@ -1,0 +1,31 @@
+# Lead lists. Copy to lists.toml, edit, then:  uv run lead-engine lists apply lists.toml
+# Applying again updates the lists by name. A list that was paused stays paused unless `status` is set here.
+# Anything a list doesn't state comes from [sourcing] in config.toml.
+#
+# DRAFT pilot lists based on PRD section 5.2: the searches, filters and quotas are for Karishma to confirm (AD6).
+
+[[list]]
+name = "Founders - raised in the last 6 months"
+group = "founder"
+weekly_quota = 25
+# queries = ["co-founder and CEO of a venture-backed AI startup in San Francisco"]   # default: 10 sectors x 7 cities
+[list.filters]
+funding_within_days = 180
+moved_within_years = 15
+
+[[list]]
+name = "Staff and principal engineers"
+group = "engineer"
+weekly_quota = 50
+[list.filters]
+companies = ["Microsoft", "Apple", "NVIDIA", "Intel", "Tesla", "LinkedIn", "Intuit", "eBay", "Cloudflare", "MongoDB", "Figma", "Plaid", "Rippling"]
+moved_within_years = 15
+
+[[list]]
+name = "Early-career researchers"
+group = "researcher"
+weekly_quota = 25
+# field = "biology"      # one field only; default: all fields
+[list.filters]
+moved_within_years = 10
+max_h_index = 30

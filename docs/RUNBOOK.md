@@ -83,6 +83,27 @@ caffeinate -i uv run lead-engine pipeline --groups founder --limit 20 --no-draft
 - The move is stored for targeting and never appears in a draft. The draft checks reject any country
   name.
 
+**Lead lists.** A list is a saved search with its own filters, weekly quota and status:
+
+```bash
+cp lists.example.toml lists.toml                    # edit the searches, filters and quotas
+uv run lead-engine lists apply lists.toml           # saves them; run again after every edit
+uv run lead-engine source --list "Early-career researchers"
+uv run lead-engine source --all-lists               # every active list; the command for the weekly job
+uv run lead-engine lists pause "Early-career researchers"
+uv run lead-engine lists show                       # status, this week's count against the quota, spend
+uv run lead-engine lists assign "Early-career researchers"   # puts older researchers who have no list on it
+```
+
+- Sourcing stops at the weekly quota (weeks start Monday 00:00 UTC) and skips paused and retired lists.
+- Each lead's list is in `persons.list_id`. A person stays on the first list that found them.
+- With `--all-lists`, each list is its own row in `runs` (new, repeats, skipped, cost, error). If one fails, the
+  others still run and the command exits with 1.
+
+**After pulling code that changes the tables,** commands stop with a message until someone runs
+`uv run lead-engine migrate`. It only adds tables and columns, in one transaction. On the shared database, tell the
+team first. `lead-engine --dry-run migrate` lists the steps.
+
 **Running steps by hand:**
 
 ```bash

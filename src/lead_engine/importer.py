@@ -103,7 +103,7 @@ def _fill_blanks(con, person_id: str, row: dict) -> None:
 def _advance_cursors(con, rows: list[dict]) -> None:
     """Search positions: keep whichever database got further, so paid searches aren't repeated."""
     for r in rows:
-        if r["source"] != "exa_people" or not str(r["cursor"] or "").isdigit():
+        if r["source"] not in ("exa_people", "openalex") or not str(r["cursor"] or "").isdigit():
             continue
         have = db.get_cursor(con, r["source"], r["ckey"])
         if not str(have or "").isdigit() or int(have) < int(r["cursor"]):

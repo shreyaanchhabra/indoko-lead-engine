@@ -28,16 +28,18 @@ def _mailto(settings) -> str:
     return _openalex_auth(settings)
 
 
-def search_authors(ctx, limit: int, field: str | None = None, min_h: int = 8, max_h: int = 45,
-                   min_works: int = 10, min_cites: int = 500, max_cites: int = 20000,
-                   seed_offset: int = 0) -> list[dict]:
+LIMITS = {"min_h": 8, "max_h": 45, "min_works": 10, "min_cites": 500, "max_cites": 20000}
+
+
+def search_authors(ctx, limit: int, field: str | None = None, seed_offset: int = 0) -> list[dict]:
     """US-affiliated authors with a real record but not already famous.
 
     Live test (Oct 2026) showed why each filter is needed: sorting by citations alone returned
     Transformer authors with 100k+ citations; common names without ORCID were merged profiles.
     """
-    filters = ["last_known_institutions.country_code:US", f"summary_stats.h_index:{min_h}-{max_h}",
-               f"works_count:>{min_works}", f"cited_by_count:{min_cites}-{max_cites}", "has_orcid:true"]
+    lim = {k: int(ctx.settings.get(f"sourcing.researcher_{k}", v)) for k, v in LIMITS.items()}
+    filters = ["last_known_institutions.country_code:US", f"summary_stats.h_index:{lim['min_h']}-{lim['max_h']}",
+               f"works_count:>{lim['min_works']}", f"cited_by_count:{lim['min_cites']}-{lim['max_cites']}", "has_orcid:true"]
     if field:
         filters.append(f"topics.field.id:{FIELDS.get(field, field)}")
     # A seeded random sample spreads results across the whole citation window; sorting by citations
@@ -79,7 +81,7 @@ def ingest_author(ctx, a: dict, works: list[dict]) -> str | None:
     ids = [("openalex", oa)]
     if a.get("orcid"):
         ids.append(("orcid", a["orcid"]))
-    pid = resolve_person(con, ids, a.get("display_name") or "", segment="researcher", group_source="cold",
+    pid = resolve_person(con, ids, a.get("display_name") or "", segment="researcher", group_source="cold", list_id=ctx.list_id,
                          primary_employer=lki.get("display_name"), country="US", us_located=1,
                          title="Researcher")
     db.upsert_source_record(con, "openalex", oa, "person", {k: a.get(k) for k in
@@ -111,26 +113,37 @@ def ingest_author(ctx, a: dict, works: list[dict]) -> str | None:
 
 def source(ctx, run, limit: int, field: str | None = None) -> int:
     require = mobility.mode(ctx) == "require"
+    field = field or ctx.settings.get("sourcing.researcher_field")
     # about 1 in 15 careers started abroad and moved here recently, so keep drawing fresh samples
     rounds = int(ctx.settings.get("sourcing.researcher_max_rounds", 15)) if require else 1
+    # A sample is fixed by its seed, so starting at 0 every time returned the same people every week.
+    # Continue from the sample the last run stopped in.
+    ckey = db.cursor_key(ctx, "researcher_sample" + (f":{field}" if field else ""))
+    start = int(db.get_cursor(ctx.con, "openalex", ckey) or 0)
     added, seen = 0, set()
-    for rnd in range(rounds):
+    for rnd in range(start, start + rounds):
         if added >= limit:
             break
-        added += _ingest_batch(ctx, run, search_authors(ctx, 200 if require else limit * 2, field,
-                                                        seed_offset=rnd), limit - added, require, seen)
-    ctx.con.commit()
+        authors = search_authors(ctx, 200 if require else limit * 2, field, seed_offset=rnd)
+        got, finished = _ingest_batch(ctx, run, authors, limit - added, require, seen)
+        added += got
+        db.set_cursor(ctx.con, "openalex", ckey, str(rnd + 1 if finished else rnd))
+        ctx.con.commit()
     return added
 
 
-def _ingest_batch(ctx, run, authors, want: int, require: bool, seen: set) -> int:
+def _ingest_batch(ctx, run, authors, want: int, require: bool, seen: set) -> tuple[int, bool]:
+    """Returns (people added, whether the whole sample was used)."""
     added = 0
     for a in authors:
         if added >= want:
-            break
+            return added, False
         if a["id"] in seen:
             continue
         seen.add(a["id"])
+        if db.find_person_by_identifier(ctx.con, "openalex", a["id"]):
+            run.repeats += 1
+            continue
         if recent_works_3y(a) < MIN_RECENT_WORKS:
             run.skipped += 1
             continue
@@ -145,4 +158,4 @@ def _ingest_batch(ctx, run, authors, want: int, require: bool, seen: set) -> int
         except http.HTTPError as exc:
             run.failed += 1
             log.warning("openalex author %s failed: HTTP %s", a.get("id"), exc.status)
-    return added
+    return added, True

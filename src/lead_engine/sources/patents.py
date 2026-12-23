@@ -83,7 +83,7 @@ def inventors_from(patents: list[dict], company: str, min_patents: int = 2) -> l
 def ingest(ctx, inv: dict) -> str:
     company = inv["company"]
     pid = resolve_person(ctx.con, [("inventor_key", f"{inv['name'].lower()}|{company.lower()}")], inv["name"],
-                         segment="engineer", group_source="cold", primary_employer=company,
+                         segment="engineer", group_source="cold", list_id=ctx.list_id, primary_employer=company,
                          employer_domain=COMPANIES.get(company), title=f"Inventor at {company}", us_located=1,
                          country=f"{inv['city']}, {inv['state']}".strip(", "))
     for pat in inv["patents"][:4]:
@@ -112,6 +112,7 @@ def source(ctx, run, limit: int, months_back: int = 18) -> int:
             if added >= limit or taken >= per_company:
                 break
             if db.find_person_by_identifier(ctx.con, "inventor_key", f"{inv['name'].lower()}|{company.lower()}"):
+                run.repeats += 1
                 continue
             move = None
             if mobility.mode(ctx) != "off":

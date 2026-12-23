@@ -28,3 +28,6 @@ config.toml
 
 # Evaluation labelling sheets (contain personal data)
 eval/data/
+
+# Local copy of the lead lists
+lists.toml
