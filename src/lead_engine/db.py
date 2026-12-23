@@ -13,8 +13,7 @@ import sqlite3
 import uuid
 from pathlib import Path
 
-SCHEMA_VERSION = 1
-
+# Version 1 of the tables. Don't edit it: later changes are steps in migrations.py.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS source_records (
     record_id        TEXT PRIMARY KEY,
@@ -188,10 +187,11 @@ def connect(path: Path | str) -> sqlite3.Connection:
     return con
 
 
-def init_db(con: sqlite3.Connection) -> None:
-    con.executescript(SCHEMA)
-    con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-    con.commit()
+def init_db(con) -> None:
+    """Create the tables, or bring an existing database up to date."""
+    from . import migrations
+
+    migrations.upgrade(con)
 
 
 # ---------- identifiers ----------
@@ -209,6 +209,10 @@ def norm_identifier(id_type: str, value) -> str:
     if id_type in _LOWER:
         v = v.lower()
     return v
+
+
+def linkedin_url(value: str) -> str:
+    return "https://" + norm_identifier("linkedin", value)
 
 
 def upsert_source_record(con, source, native_id, kind, payload) -> str:
@@ -237,12 +241,16 @@ def add_identifier(con, person_id, id_type, id_value, confidence="high") -> str:
         return "exists" if owner["person_id"] == person_id else "conflict"
     con.execute("INSERT INTO person_identifiers(person_id,id_type,id_value,confidence,created_at) "
                 "VALUES(?,?,?,?,?)", (person_id, id_type, id_value, confidence, now()))
+    if id_type == "linkedin":
+        con.execute("UPDATE persons SET linkedin_url=? WHERE person_id=? AND linkedin_url IS NULL",
+                    (linkedin_url(id_value), person_id))
     return "ok"
 
 
 PERSON_COLS = {"display_name", "primary_employer", "employer_conf", "employer_domain", "country",
                "us_located", "segment", "group_source", "title", "email", "email_source",
-               "email_status"}
+               "email_status", "email_checked_at", "list_id", "linkedin_url", "timezone", "alt_emails",
+               "attio_person_id"}
 
 
 def create_person(con, display_name, **fields) -> str:
@@ -333,6 +341,17 @@ def ledger_seen(con, provider, request_hash):
     if not r:
         return None
     return {"status": r["status"], "result": json.loads(r["result"]) if r["result"] else None}
+
+
+def verify_hash(email: str) -> str:
+    """Ledger key of an email check."""
+    return stable_id("verify", email)
+
+
+def email_checked_at(con, provider: str, email: str) -> str | None:
+    r = con.execute("SELECT created_at FROM enrichment_ledger WHERE provider=? AND request_hash=?",
+                    (provider, verify_hash(email))).fetchone()
+    return r["created_at"] if r else None
 
 
 def ledger_add(con, person_id, provider, request_hash, cost, status, result) -> None:

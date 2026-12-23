@@ -24,13 +24,18 @@ class Context:
         policy.configure(self.settings)
         self.transport = transport
         self.dry_run = dry_run
+        self.allow_upgrade = False   # only `init` and `migrate` may change an existing database's tables
 
     @cached_property
     def con(self):
         from . import storage
 
         con = storage.connect(self.settings)
-        storage.init(con)
+        try:
+            storage.init(con, self.allow_upgrade)
+        except BaseException:
+            con.close()
+            raise
         return con
 
     @cached_property

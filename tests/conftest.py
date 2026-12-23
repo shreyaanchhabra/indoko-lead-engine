@@ -87,19 +87,23 @@ TEST_PG = os.environ.get("TEST_DATABASE_URL", "")
 sqlite_only = pytest.mark.skipif(bool(TEST_PG), reason="SQLite only; Postgres uses the host's own backups")
 
 
-@pytest.fixture
-def pg_url():
-    """A connection string pinned to a fresh, empty schema. Skips when no test Postgres is configured."""
+@pytest.fixture(scope="session")
+def _pg_admin():
     if not TEST_PG:
         pytest.skip("TEST_DATABASE_URL is not set")
     import psycopg
 
+    with psycopg.connect(TEST_PG, autocommit=True) as admin:
+        yield admin
+
+
+@pytest.fixture
+def pg_url(_pg_admin):
+    """A connection string pinned to a fresh, empty schema. Skips when no test Postgres is configured."""
     schema = f"t_{uuid.uuid4().hex[:12]}"
-    with psycopg.connect(TEST_PG, autocommit=True) as admin:
-        admin.execute(f"CREATE SCHEMA {schema}")
+    _pg_admin.execute(f"CREATE SCHEMA {schema}")
     yield f"{TEST_PG}{'&' if '?' in TEST_PG else '?'}options=-csearch_path%3D{schema}"
-    with psycopg.connect(TEST_PG, autocommit=True) as admin:
-        admin.execute(f"DROP SCHEMA {schema} CASCADE")
+    _pg_admin.execute(f"DROP SCHEMA {schema} CASCADE")
 
 
 @pytest.fixture

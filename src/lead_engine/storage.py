@@ -134,10 +134,9 @@ class PgConnection:
         self.raw.cursor().executemany(translate(sql), [tuple(_clean(p) for p in r) for r in rows])
 
     def executescript(self, script: str) -> None:
-        for stmt in script.split(";"):
-            if stmt.strip() and not _DDL_SKIP.match(stmt):
-                self.raw.execute(pg_ddl(stmt))
-        self.raw.commit()
+        for stmt in statements(self, script):
+            self.execute(stmt)
+        self.commit()
 
     def commit(self):
         self.raw.commit()
@@ -180,11 +179,18 @@ def connect(settings):
     raise RuntimeError(f"unknown storage backend: {backend}")
 
 
-def init(con) -> None:
+def statements(con, script: str) -> list[str]:
+    """A script split into single statements, in the connection's dialect."""
+    stmts = [s for s in script.split(";") if s.strip()]
     if isinstance(con, PgConnection):
-        con.executescript(db.SCHEMA)
-    else:
-        db.init_db(con)
+        return [pg_ddl(s) for s in stmts if not _DDL_SKIP.match(s)]
+    return stmts
+
+
+def init(con, allow_upgrade: bool = True) -> None:
+    from . import migrations
+
+    migrations.ensure(con, allow_upgrade)
 
 
 def describe(con, settings) -> str:

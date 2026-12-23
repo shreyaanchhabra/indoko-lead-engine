@@ -9,7 +9,7 @@ import json
 import logging
 import sys
 
-from . import __version__, storage
+from . import __version__, migrations, storage
 from .context import Context, setup_logging
 from .runtime import AlreadyRunning, Run, lock_for
 
@@ -51,6 +51,13 @@ def cmd_init(ctx: Context, args, run: Run) -> int:
 @configure("init")
 def _init_args(p):
     p.add_argument("--sheet", action="store_true", help="also create the Sheet tabs and headers")
+
+
+@command("migrate", "Update an existing database to the tables this version needs; --dry-run lists the steps")
+def cmd_migrate(ctx: Context, args, run: Run) -> int:
+    print(f"database is up to date (version {migrations.version(ctx.con)}): {storage.describe(ctx.con, ctx.settings)}")
+    run.ok += 1
+    return 0
 
 
 @command("check", "Check configuration and every API key", lock=False)
@@ -132,12 +139,20 @@ def main(argv: list[str] | None = None, ctx: Context | None = None) -> int:
     ctx.dry_run = ctx.dry_run or args.dry_run
     setup_logging(ctx.settings.data_dir, args.verbose)
     spec = COMMANDS[args.command]
+    ctx.allow_upgrade = args.command in ("init", "migrate") and not ctx.dry_run
     def execute() -> int:
         with Run(ctx.con, args.command) as run:
             code = spec["fn"](ctx, args, run)
             run.exit_code = code or 0
             return code or 0
 
+    try:
+        _ = ctx.con
+    except migrations.SchemaOutdated as exc:
+        print(str(exc), file=sys.stderr)
+        for v, name, _steps in migrations.MIGRATIONS:
+            print(f"  step {v}: {name}", file=sys.stderr)
+        return 0 if ctx.dry_run and args.command == "migrate" else 1
     try:
         if spec["lock"]:
             with lock_for(ctx):

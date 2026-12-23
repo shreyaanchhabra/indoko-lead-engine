@@ -18,7 +18,7 @@ def candidates_for(con, segment: str, limit: int):
 
 
 def _verify(con, verifier, email: str, person_id: str, run) -> str:
-    rh = db.stable_id("verify", email)
+    rh = db.verify_hash(email)
     seen = db.ledger_seen(con, verifier.name, rh)
     if seen:
         return (seen["result"] or {}).get("status", "unknown")
@@ -98,7 +98,8 @@ def find_for_person(ctx, person, run, verifier, avail: dict, budget_left) -> str
             if db.add_identifier(con, person["person_id"], "email", email, "found") == "conflict":
                 continue  # this address belongs to someone else on file
             db.touch_person(con, person["person_id"], email=email, email_source=c["source"],
-                            email_status="verified" if status == "deliverable" else "catch_all_published")
+                            email_status="verified" if status == "deliverable" else "catch_all_published",
+                            email_checked_at=db.email_checked_at(con, verifier.name, email))
             con.commit()
             return email
     return discovered if verifier is None else None
@@ -187,7 +188,7 @@ def find_emails(ctx, run, segment: str, limit: int, budget_usd: float, discover_
             if isinstance(status, Exception):
                 ctx.con.commit()
                 raise status   # e.g. out of verifier credits: stop, keeping everything settled so far
-            db.ledger_add(ctx.con, needs[email], verifier.name, db.stable_id("verify", email),
+            db.ledger_add(ctx.con, needs[email], verifier.name, db.verify_hash(email),
                           verifier.cost_usd, "hit", {"status": status})
             run.cost_usd += verifier.cost_usd
         ctx.con.commit()

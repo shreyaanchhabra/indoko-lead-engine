@@ -18,6 +18,7 @@ from . import db
 # parents before children, so foreign keys always hold: table -> primary key
 TABLES = {
     "source_records": ("record_id",),
+    "lead_lists": ("list_id",),
     "persons": ("person_id",),
     "person_identifiers": ("id_type", "id_value"),
     "identity_edges": ("edge_id",),
@@ -116,7 +117,7 @@ def import_sqlite(con, path: Path, dry_run: bool = False) -> dict:
         tables = _tables(src)
         if "persons" not in tables:
             raise ImportFailed(f"{path} is not a lead-engine database (no persons table)")
-        unknown = sorted(t for t in tables - set(TABLES)
+        unknown = sorted(t for t in tables - set(TABLES) - {"schema_migrations"}
                          if src.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0])
         if unknown:
             raise ImportFailed(f"the file has tables this version doesn't know: {', '.join(unknown)}")
@@ -152,7 +153,7 @@ def _copy(src, con, table: str, key: tuple, people: dict[str, str]) -> dict:
     src_cols = [r[1] for r in src.execute(f"PRAGMA table_info({table})")]
     extra = [c for c in src_cols if c not in cols]
     if extra:
-        raise ImportFailed(f"the target's {table} table lacks {', '.join(extra)}; run `lead-engine init` first")
+        raise ImportFailed(f"the target's {table} table lacks {', '.join(extra)}; run `lead-engine migrate` first")
     rows = [_remap(table, dict(r), people) for r in src.execute(f"SELECT * FROM {table}")]
     before = _keys(con, table, key)
     new = []
