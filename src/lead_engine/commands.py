@@ -337,6 +337,39 @@ def _(p):
     p.add_argument("--extractions", help="founders/creators: JSON {article url: extraction} to verify and import")
 
 
+# ---------------- how often to source ----------------
+@command("repeat-test", "Repeat the same searches on different days to see how many people are new (adds no leads)")
+def cmd_repeat_test(ctx, args, run):
+    from . import repeat_test
+
+    groups = args.groups or ["engineer", "founder", "researcher"]
+    if args.action == "run":
+        for g in groups:
+            if ctx.dry_run:
+                print(f"[dry-run] {g}: would repeat {'1 free sample' if g == 'researcher' else f'{args.searches} searches'}")
+            elif g != "researcher" and not ctx.settings.secret("EXA_API_KEY"):
+                print(f"{g}: skipped (no EXA_API_KEY)")
+                run.note(f"{g} skipped: no EXA_API_KEY")
+            else:
+                print(repeat_test.run_group(ctx, run, g, args.searches))
+        return 0
+    for g in groups:
+        rows = repeat_test.analyse(repeat_test.history(ctx.con, g))
+        print(f"\n{g}\n{'date':12}{'returned':>9}{'fit':>6}{'new':>6}{'repeat':>8}{'cost':>9}{'per new':>9}")
+        for r in rows:
+            per = "-" if r["cost_per_new"] is None else f"${r['cost_per_new']:.3f}"
+            print(f"{r['date']:12}{r['returned']:>9}{r['fit']:>6}{r['new']:>6}{r['repeat']:>8}{r['cost_usd']:>9.3f}{per:>9}")
+        print("recommendation: " + repeat_test.recommend(g, rows))
+    return 0
+
+
+@configure("repeat-test")
+def _(p):
+    p.add_argument("action", choices=["run", "report"])
+    p.add_argument("--groups", nargs="*", choices=["engineer", "founder", "researcher"])
+    p.add_argument("--searches", type=int, default=3, help="Exa searches per group (default 3; keep it the same every day)")
+
+
 # ---------------- lead lists ----------------
 @command("lists", "Show, save, pause, resume or retire lead lists")
 def cmd_lists(ctx, args, run):

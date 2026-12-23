@@ -100,6 +100,17 @@ uv run lead-engine lists assign "Early-career researchers"   # puts older resear
 - With `--all-lists`, each list is its own row in `runs` (new, repeats, skipped, cost, error). If one fails, the
   others still run and the command exits with 1.
 
+**How often to run (AB5).** On at least 3 different days, with the same config, against the same database:
+
+```bash
+uv run lead-engine repeat-test run      # repeats 3 fixed searches per group; adds no leads
+uv run lead-engine repeat-test report   # new against repeat people, cost per run, recommended schedule
+```
+
+Weekly needs at least half of the fitting people to be new on a repeat (each new person then costs at most twice the
+normal price); every two weeks needs a quarter. Leave a few days between runs: next-day repeats understate how many
+new people a week brings.
+
 **After pulling code that changes the tables,** commands stop with a message until someone runs
 `uv run lead-engine migrate`. It only adds tables and columns, in one transaction. On the shared database, tell the
 team first. `lead-engine --dry-run migrate` lists the steps.

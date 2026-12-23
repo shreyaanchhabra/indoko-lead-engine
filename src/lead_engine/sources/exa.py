@@ -17,6 +17,7 @@ class ExaError(Exception):
 class ExaClient:
     def __init__(self, client: httpx.Client, api_key: str):
         self.client, self.api_key = client, api_key
+        self.last_cost_usd: float | None = None   # what Exa says the last search cost
 
     def _h(self) -> dict:
         if not self.api_key:
@@ -40,6 +41,8 @@ class ExaClient:
         if include_text:
             body["contents"] = {"text": {"maxCharacters": 4000}}
         data = http.post_json(self.client, f"{BASE}/search", body, headers=self._h())
+        total = (data.get("costDollars") or {}).get("total")
+        self.last_cost_usd = float(total) if isinstance(total, (int, float)) else None
         return data.get("results", [])
 
     def contents(self, urls: list[str], max_chars: int = 20000) -> list[dict]:

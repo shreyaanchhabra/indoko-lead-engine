@@ -78,7 +78,9 @@ def engineer_companies(ctx) -> list[str]:
 
 def _search(ctx, run, query: str, **kw) -> list[dict]:
     results = ctx.exa.search(query, **kw)
-    run.cost_usd += SEARCH_COST_USD + (CONTENTS_COST_USD * len(results) if kw.get("include_text") else 0)
+    actual = getattr(ctx.exa, "last_cost_usd", None)   # the estimate is low for searches over 10 results
+    run.cost_usd += actual if actual is not None else (
+        SEARCH_COST_USD + (CONTENTS_COST_USD * len(results) if kw.get("include_text") else 0))
     return results
 
 
@@ -216,6 +218,28 @@ def _add_personal_site(ctx, run, pid: str, name: str, company: str | None = None
         return
 
 
+def engineer_match(ctx, result: dict) -> tuple[dict, int | None, dict | None] | None:
+    """(profile, US location, move) if this search result passes every engineer filter. Costs nothing."""
+    prof = parse_profile(result)
+    if not prof or not prof["company"] or not SENIOR_TITLE.search(prof["headline"]):
+        return None
+    surname = prof["name"].split()[-1]
+    if len(surname.strip(".")) < 2 or surname.endswith("."):
+        return None                      # "Daniel E." is too ambiguous to match evidence to
+    allowed = engineer_companies(ctx)
+    if allowed and prof["company"] not in allowed:
+        return None                      # not currently at a company we target
+    loc = us_located(prof["location_hint"])
+    if loc == 0:
+        return None                      # currently outside the US
+    move = None
+    if mobility.mode(ctx) != "off" and prof.get("props"):
+        move = mobility.profile_move(ctx, prof["props"], mobility.engineer_within_years(ctx))
+    if mobility.mode(ctx) == "require" and not move:
+        return None
+    return prof, loc, move
+
+
 def source_engineers(ctx, run, limit: int) -> int:
     category = ctx.settings.get("sourcing.people_category", "people")
     queries = _queries(ctx, "engineer")
@@ -238,32 +262,15 @@ def source_engineers(ctx, run, limit: int) -> int:
         for r in results:
             if added >= limit or from_this_query >= per_query:
                 break
-            prof = parse_profile(r)
-            if not prof or not prof["company"] or not SENIOR_TITLE.search(prof["headline"]):
+            match = engineer_match(ctx, r)   # before any paid evidence search
+            if not match:
                 run.skipped += 1
                 continue
-            surname = prof["name"].split()[-1]
-            if len(surname.strip(".")) < 2 or surname.endswith("."):
-                run.skipped += 1          # "Daniel E." is too ambiguous to match evidence to
-                continue
+            prof, loc, move = match
             if db.find_person_by_identifier(ctx.con, "linkedin", prof["url"]) or \
                     db.find_person_by_identifier(ctx.con, "exa", prof["url"]):
                 run.repeats += 1
                 continue                  # already sourced; don't spend on evidence again
-            allowed = engineer_companies(ctx)
-            if allowed and prof["company"] not in allowed:
-                run.skipped += 1          # not currently at a company we target
-                continue
-            loc = us_located(prof["location_hint"])
-            if loc == 0:
-                run.skipped += 1          # currently outside the US
-                continue
-            move = None
-            if mobility.mode(ctx) != "off" and prof.get("props"):
-                move = mobility.profile_move(ctx, prof["props"], mobility.engineer_within_years(ctx))
-            if mobility.mode(ctx) == "require" and not move:
-                run.skipped += 1          # checked before any paid evidence search
-                continue
             from_this_query += 1
             id_type = "linkedin" if "linkedin.com/in/" in prof["url"] else "exa"
             pid = resolve_person(ctx.con, [(id_type, prof["url"])], prof["name"], segment="engineer", list_id=ctx.list_id,
@@ -522,12 +529,35 @@ def _funding_evidence(ctx, run, company: str, founder: str = "") -> dict | None:
     return None
 
 
+def founder_queries(ctx) -> list[str]:
+    return list(ctx.settings.get("sourcing.queries.founder_people", []) or FOUNDER_QUERIES)
+
+
+def founder_match(ctx, result: dict) -> tuple[str, dict, dict | None] | None:
+    """(name, current founder job, move) if this result passes every founder filter except the raise,
+    which needs a paid search. Costs nothing."""
+    props = next((e.get("properties") or {} for e in result.get("entities") or [] if e.get("type") == "person"), None)
+    if props is None:
+        return None
+    name, job = _clean_person_name(props.get("name") or ""), _current_founder_job(props)
+    surname = name.split()[-1] if name else ""
+    if not name or not job or len(name.split()) < 2 or len(surname.strip(".")) < 2 or surname.endswith("."):
+        return None
+    if us_located(job.get("location") or props.get("location")) != 1:
+        return None                      # founders must be US-based, stated on their own profile
+    move = mobility.profile_move(ctx, props, mobility.engineer_within_years(ctx)) \
+        if mobility.mode(ctx) != "off" else None
+    if mobility.mode(ctx) == "require" and not move:
+        return None
+    return name, job, move
+
+
 def source_founders_people(ctx, run, limit: int) -> int:
     """Founders straight from Exa people search: current founder role at a company, US-based, moved to
     the US (profile history), and a funding round confirmed by a news article. The filter runs before
     the paid funding search."""
     category = ctx.settings.get("sourcing.people_category", "people")
-    queries = list(ctx.settings.get("sourcing.queries.founder_people", []) or FOUNDER_QUERIES)
+    queries = founder_queries(ctx)
     ckey = db.cursor_key(ctx, "founder_query")
     start = int(db.get_cursor(ctx.con, "exa_people", ckey) or 0) % len(queries)
     queries = queries[start:] + queries[:start]
@@ -540,32 +570,21 @@ def source_founders_people(ctx, run, limit: int) -> int:
         used += 1
         db.set_cursor(ctx.con, "exa_people", ckey, str((start + used) % len(queries)))
         results = _search(ctx, run, q, num_results=num, category=category, include_text=True)
-        people = [(r, e.get("properties") or {}) for r in results for e in (r.get("entities") or [])
-                  if e.get("type") == "person"]
-        mobility.prefetch_schools(ctx, [p for _, p in people])
-        for r, props in people:
+        mobility.prefetch_schools(ctx, [e.get("properties") or {} for r in results
+                                        for e in (r.get("entities") or []) if e.get("type") == "person"])
+        for r in results:
             if added >= limit:
                 break
-            name = _clean_person_name(props.get("name") or "")
-            job = _current_founder_job(props)
             url = r.get("url") or ""
-            surname = name.split()[-1] if name else ""
-            if not name or not job or len(name.split()) < 2 or len(surname.strip(".")) < 2 or surname.endswith("."):
+            match = founder_match(ctx, r)
+            if not match:
                 run.skipped += 1
                 continue
+            name, job, move = match
             if db.find_person_by_identifier(ctx.con, "linkedin", url) or db.find_person_by_identifier(ctx.con, "exa", url):
                 run.repeats += 1
                 continue
             company = job["company"]["name"].strip()
-            loc = us_located(job.get("location") or props.get("location"))
-            if loc != 1:
-                run.skipped += 1          # founders must be US-based, stated on their own profile
-                continue
-            move = mobility.profile_move(ctx, props, mobility.engineer_within_years(ctx)) \
-                if mobility.mode(ctx) != "off" else None
-            if mobility.mode(ctx) == "require" and not move:
-                run.skipped += 1
-                continue
             funding = _funding_evidence(ctx, run, company, name)
             if require_funding and not funding:
                 run.skipped += 1          # no confirmed raise: not the achievement profile we want

@@ -111,6 +111,7 @@ uv run lead-engine run-daily
 |---|---|
 | All at once | `pipeline [--groups engineer founder researcher] [--limit N] [--no-draft]` |
 | Sourcing | `source --list "<name>"`, `source --all-lists`, `source --group engineer\|founder\|researcher [--via exa\|exa_people\|patents\|sec_form_d]`, `score` |
+| Run frequency | `repeat-test run`, `repeat-test report` |
 | Lead lists | `lists show`, `lists apply <file.toml>`, `lists pause\|resume\|retire "<name>"`, `lists assign "<name>"` |
 | Database | `init`, `migrate`, `import-sqlite <file>` |
 | Emails | `find-emails --group ... [--budget 5] [--discover-only]`, `check-domains` |
