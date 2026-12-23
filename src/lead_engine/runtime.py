@@ -73,6 +73,7 @@ def advisory_lock(con):
     try:
         yield
     finally:
+        con.rollback()   # after an SQL error Postgres refuses every statement, the unlock included, until this
         con.execute("SELECT pg_advisory_unlock(?)", (LOCK_KEY,))
         con.commit()
 

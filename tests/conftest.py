@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import uuid
 from pathlib import Path
 
 import httpx
@@ -77,10 +79,36 @@ def root(tmp_path: Path) -> Path:
     return tmp_path
 
 
+# Set TEST_DATABASE_URL to run the whole suite against a real Postgres (a throwaway database or a Neon
+# branch, never the shared one). Each test gets its own schema, dropped afterwards.
+TEST_PG = os.environ.get("TEST_DATABASE_URL", "")
+
+
+sqlite_only = pytest.mark.skipif(bool(TEST_PG), reason="SQLite only; Postgres uses the host's own backups")
+
+
 @pytest.fixture
-def settings(root, tmp_path):
+def pg_url():
+    """A connection string pinned to a fresh, empty schema. Skips when no test Postgres is configured."""
+    if not TEST_PG:
+        pytest.skip("TEST_DATABASE_URL is not set")
+    import psycopg
+
+    schema = f"t_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(TEST_PG, autocommit=True) as admin:
+        admin.execute(f"CREATE SCHEMA {schema}")
+    yield f"{TEST_PG}{'&' if '?' in TEST_PG else '?'}options=-csearch_path%3D{schema}"
+    with psycopg.connect(TEST_PG, autocommit=True) as admin:
+        admin.execute(f"DROP SCHEMA {schema} CASCADE")
+
+
+@pytest.fixture
+def settings(root, tmp_path, request):
     s = load_settings(root, env={})
     s.data["paths"] = {"data_dir": str(tmp_path / "data"), "lock_file": str(tmp_path / "run.lock")}
+    if TEST_PG:
+        s.data["storage"] = {"backend": "postgres"}
+        s.secrets["DATABASE_URL"] = request.getfixturevalue("pg_url")
     return s
 
 
@@ -95,7 +123,9 @@ def ctx(settings, router) -> Context:
 
     c = Context(settings=settings, transport=httpx.MockTransport(router))
     c.google_auth = StaticAuth()
-    return c
+    yield c
+    if "con" in c.__dict__:
+        c.con.close()
 
 
 @pytest.fixture

@@ -258,7 +258,7 @@ def available(ctx) -> dict[str, Finder]:
     s = ctx.settings
     enabled = set(s.get("emails.providers", []) or [])
     out: dict[str, Finder] = {}
-    if "published_page" in enabled:
+    if "published_page" in enabled and s.secret("EXA_API_KEY"):   # it searches Exa for faculty pages
         out["published_page"] = PublishedPageFinder()
     if "pattern_guess" in enabled:
         out["pattern_guess"] = FounderDomainFinder()

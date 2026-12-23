@@ -2,17 +2,19 @@
 
 The pipeline talks to a sqlite3-style connection: execute() with `?` placeholders, rows readable
 by column name or index, commit(), and `with con:` as a transaction. SQLite provides that
-natively. For Postgres (hosting, M6) PgConnection adapts psycopg 3 to the same interface.
+natively. For Postgres (Neon) PgConnection adapts psycopg 3 to the same interface.
 
-Untested against a live Postgres server at the time of writing: verify on first deploy with
-`lead-engine init` and the end-to-end test in docs/DESIGN.md section 15.
+The whole test suite runs against a real Postgres when TEST_DATABASE_URL is set (docs/HOSTING.md).
 """
 from __future__ import annotations
 
+import logging
 import re
+import urllib.parse
 
 from . import db
 
+log = logging.getLogger("lead_engine.storage")
 _DDL_SKIP = re.compile(r"^\s*PRAGMA\b", re.I)
 
 
@@ -37,17 +39,58 @@ def translate(sql: str) -> str:
     return "".join(out)
 
 
-class Row(dict):
-    """A dict that also supports positional access, like sqlite3.Row."""
+class Row:
+    """Behaves like sqlite3.Row: access by name or index, dict(row) works, and iterating gives the
+    VALUES (a plain dict would give column names, so `for a, b in con.execute(...)` went wrong)."""
+
+    __slots__ = ("_cols", "_values")
 
     def __init__(self, cols, values):
-        super().__init__(zip(cols, values))
-        self._values = list(values)
+        self._cols, self._values = list(cols), tuple(values)
 
     def __getitem__(self, key):
-        if isinstance(key, int):
+        if isinstance(key, (int, slice)):
             return self._values[key]
-        return super().__getitem__(key)
+        try:
+            return self._values[self._cols.index(key)]
+        except ValueError:
+            raise IndexError(f"no column named {key!r}") from None
+
+    def keys(self):
+        return list(self._cols)
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def __len__(self):
+        return len(self._values)
+
+    def __eq__(self, other):
+        return isinstance(other, Row) and (self._cols, self._values) == (other._cols, other._values)
+
+    def __repr__(self):
+        return f"Row({dict(zip(self._cols, self._values))})"
+
+
+def pg_ddl(stmt: str) -> str:
+    """SQLite's REAL is 8 bytes and Postgres's is 4, which would round costs and scores."""
+    return re.sub(r"\bREAL\b", "DOUBLE PRECISION", stmt)
+
+
+def _clean(value):
+    """Postgres text can't hold NUL characters, which scraped pages sometimes contain."""
+    return value.replace("\x00", "") if isinstance(value, str) else value
+
+
+def direct_url(url: str) -> str:
+    """Neon's default connection string goes through a pooler ("-pooler" in the host) that shares
+    connections between clients. The single-run lock belongs to one connection, so through the pooler
+    two runs could both think they hold it. Use the direct host instead."""
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host.endswith(".neon.tech") and "-pooler." in host:
+        log.info("using Neon's direct host instead of the pooled one (the run lock needs it)")
+        return url.replace("-pooler.", ".", 1)
+    return url
 
 
 class _Cursor:
@@ -57,6 +100,10 @@ class _Cursor:
     @property
     def rowcount(self):
         return self._cur.rowcount
+
+    @property
+    def description(self):
+        return [(d.name,) for d in (self._cur.description or [])]
 
     def _cols(self):
         return [d.name for d in (self._cur.description or [])]
@@ -79,13 +126,17 @@ class PgConnection:
 
     def execute(self, sql: str, params=()):
         cur = self.raw.cursor()
-        cur.execute(translate(sql), tuple(params) if params else None)
+        # always pass a tuple: psycopg only turns `%%` back into `%` when it gets parameters
+        cur.execute(translate(sql), tuple(_clean(p) for p in params))
         return _Cursor(cur)
+
+    def executemany(self, sql: str, rows) -> None:
+        self.raw.cursor().executemany(translate(sql), [tuple(_clean(p) for p in r) for r in rows])
 
     def executescript(self, script: str) -> None:
         for stmt in script.split(";"):
             if stmt.strip() and not _DDL_SKIP.match(stmt):
-                self.raw.execute(stmt)
+                self.raw.execute(pg_ddl(stmt))
         self.raw.commit()
 
     def commit(self):
@@ -121,7 +172,11 @@ def connect(settings):
         url = settings.secret("DATABASE_URL") or settings.get("storage.database_url", "")
         if not url:
             raise RuntimeError("DATABASE_URL is not set")
-        return PgConnection(psycopg.connect(url))
+        raw = psycopg.connect(direct_url(url), connect_timeout=30, keepalives_idle=60)
+        # sourcing can wait minutes on outside APIs between statements; hosts often end such sessions
+        raw.execute("SET idle_in_transaction_session_timeout = 0")
+        raw.commit()
+        return PgConnection(raw)
     raise RuntimeError(f"unknown storage backend: {backend}")
 
 
@@ -130,3 +185,16 @@ def init(con) -> None:
         con.executescript(db.SCHEMA)
     else:
         db.init_db(con)
+
+
+def describe(con, settings) -> str:
+    """Where the data lives, without credentials."""
+    if isinstance(con, PgConnection):
+        info = con.raw.info
+        return f"postgres {info.host}/{info.dbname}"
+    return str(settings.db_path)
+
+
+def ping(con, settings) -> dict:
+    n = con.execute("SELECT COUNT(*) AS n FROM persons").fetchone()["n"]
+    return {"ok": True, "where": describe(con, settings), "people": n}

@@ -6,7 +6,7 @@ import pytest
 from lead_engine import db, maintenance, report
 from lead_engine.runtime import Run
 
-from conftest import make_person
+from conftest import make_person, sqlite_only
 from fakes import FakeSheets
 
 
@@ -84,6 +84,7 @@ def test_retention_deletes_only_old_uncontacted(ctx):
     assert remaining == {old_contacted, old_in_review, new_untouched}
 
 
+@sqlite_only
 def test_backup_refuses_without_age(ctx, monkeypatch):
     ctx.settings.data["drive"]["backup_folder_id"] = "folder"
     ctx.settings.data["backup"] = {"age_recipient": "age1xyz"}
@@ -113,6 +114,7 @@ class FakeDrive:
         self.deleted.append(fid)
 
 
+@sqlite_only
 def test_backup_uploads_encrypted_and_prunes(ctx, monkeypatch):
     ctx.settings.data["drive"]["backup_folder_id"] = "folder"
     ctx.settings.data["backup"] = {"age_recipient": "age1xyz"}

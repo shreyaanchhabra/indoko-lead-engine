@@ -9,7 +9,7 @@ import json
 import logging
 import sys
 
-from . import __version__
+from . import __version__, storage
 from .context import Context, setup_logging
 from .runtime import AlreadyRunning, Run, lock_for
 
@@ -38,7 +38,7 @@ def configure(name: str):
 def cmd_init(ctx: Context, args, run: Run) -> int:
     ctx.settings.data_dir.mkdir(parents=True, exist_ok=True)
     _ = ctx.con
-    print(f"database ready: {ctx.settings.db_path}")
+    print(f"database ready: {storage.describe(ctx.con, ctx.settings)}")
     if args.sheet:
         from .sheets import layout
 
@@ -64,6 +64,7 @@ def cmd_check(ctx: Context, args, run: Run) -> int:
         results.setdefault("secrets", {})[key] = bool(s.secret(key))
     if args.live:
         checks = {
+            "database": lambda: storage.ping(ctx.con, ctx.settings),
             "gemini": lambda: ctx.gemini.ping(),
             "instantly": lambda: ctx.instantly.ping(),
             "sheets": lambda: {"ok": True, "title": ctx.sheets.metadata()["properties"]["title"]},

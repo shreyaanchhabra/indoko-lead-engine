@@ -38,6 +38,32 @@ def _(p):
     p.add_argument("--consent-confirmed", action="store_true")
 
 
+# ---------------- moving an existing database ----------------
+@command("import-sqlite", "Copy an existing SQLite database into this one (e.g. Neon) and check every row arrived")
+def cmd_import_sqlite(ctx, args, run):
+    from . import importer
+
+    try:
+        res = importer.import_sqlite(ctx.con, Path(args.file), ctx.dry_run)
+    except importer.ImportFailed as exc:
+        print(f"nothing imported: {exc}")
+        run.note(str(exc))
+        return 1
+    print(f"{'table':20}{'in file':>9}{'added':>9}{'already':>9}{'now':>9}{'missing':>9}")
+    for table, r in res["tables"].items():
+        print(f"{table:20}{r['in_file']:>9}{r['added']:>9}{r['already_there']:>9}{r['in_target_now']:>9}{r['missing']:>9}")
+        run.ok += r["added"]
+    print(("[dry-run] nothing was kept; " if ctx.dry_run else "") + "every row in the file is accounted for"
+          + (f" ({res['people_already_there']} people were already here and were joined, not duplicated)"
+             if res["people_already_there"] else ""))
+    return 0
+
+
+@configure("import-sqlite")
+def _(p):
+    p.add_argument("file", help="path to the old lead_engine.sqlite (opened read-only)")
+
+
 # ---------------- drafting ----------------
 @command("draft", "Draft emails for one group")
 def cmd_draft(ctx, args, run):

@@ -20,14 +20,27 @@ Set `[storage] backend = "postgres"` and `DATABASE_URL`, then install the extra:
 - **Providers:** any hosted Postgres works (Neon, Supabase, Vercel Postgres, Railway).
 - **Locking:** the single-run lock becomes a Postgres advisory lock, so two invocations can never send at the same time.
 - **Backups:** use the provider's backups. `lead-engine backup` is for the SQLite pilot only.
-- **Migration:** export the pilot's SQLite tables and import them into Postgres with the same schema, by hand, once.
+- **Neon host:** either connection string works. Neon shows the pooled one (`-pooler` in the host) by default;
+  the engine switches to the direct host, because the run lock doesn't hold through a pooler.
+- **Moving the existing leads:** `lead-engine import-sqlite data/lead_engine.sqlite`. It opens the file read-only,
+  copies every table in one transaction, reads the rows back, and keeps nothing if any row is missing. Try it with
+  `lead-engine --dry-run import-sqlite <file>` first. People the database already has are joined, not duplicated.
 
-**Verify on first deploy:**
+**First connection to Neon:**
 
-1. Run `lead-engine init` and `lead-engine check --live` against Postgres.
-2. Run the end-to-end test (DESIGN.md section 15) with internal addresses.
+```bash
+uv sync --extra postgres
+# config.toml: [storage] backend = "postgres"      .env: DATABASE_URL=<the Neon connection string>
+uv run lead-engine init                                            # creates the tables
+uv run lead-engine pipeline --groups researcher --limit 5 --no-draft   # free: researchers need no paid key
+uv run lead-engine --dry-run import-sqlite path/to/lead_engine.sqlite
+uv run lead-engine import-sqlite path/to/lead_engine.sqlite
+```
 
-The Postgres adapter (`src/lead_engine/storage.py`) is unit-tested, but it has not yet run against a live Postgres server.
+Before the first real send, also run the end-to-end test (DESIGN.md section 15) with internal addresses.
+
+**Tests against Postgres:** `TEST_DATABASE_URL=<url> uv run pytest` runs the whole suite on a real Postgres. Each
+test uses its own temporary schema. Use a local server or a separate Neon branch, never the shared database.
 
 ## Configuration without files
 

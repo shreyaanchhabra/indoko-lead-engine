@@ -131,7 +131,7 @@ def block_reason(con, d, person, exclude_send: str | None = None) -> str | None:
     if not db.find_person_by_identifier(con, "email", email) == person["person_id"]:
         return "address is bound to a different person record"
     other = con.execute("SELECT 1 FROM sends WHERE lower(email)=? AND status IN ('sent','exported','pending') "
-                        "AND send_id IS NOT ?", (email.lower(), exclude_send)).fetchone()
+                        "AND send_id <> ?", (email.lower(), exclude_send or "")).fetchone()
     if other:
         return "this address was already emailed"
     text = states.final_text(d)

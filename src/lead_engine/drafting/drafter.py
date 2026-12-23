@@ -145,6 +145,7 @@ def draft_batch(ctx, run, segment: str, limit: int) -> str:
         try:
             _, state = draft_one(ctx, person, batch_id)
         except Exception as exc:  # one person failing must not stop the batch
+            ctx.con.rollback()   # Postgres refuses further statements after an SQL error until this
             run.failed += 1
             log.warning("draft failed for %s: %s", person["person_id"], exc)
             continue
