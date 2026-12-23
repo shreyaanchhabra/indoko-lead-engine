@@ -116,7 +116,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _utf8_output() -> None:
+    """Windows writes piped output in a legacy encoding, which crashes on names like "Çelik" or on "→"."""
+    for stream in (sys.stdout, sys.stderr):
+        if sys.platform == "win32" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None, ctx: Context | None = None) -> int:
+    _utf8_output()
     parser = build_parser()
     args = parser.parse_args(argv)
     ctx = ctx or Context(dry_run=args.dry_run)

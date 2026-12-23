@@ -1,7 +1,6 @@
 """Run bookkeeping: a single-run file lock and a record of every command in the runs table."""
 from __future__ import annotations
 
-import fcntl
 import logging
 import os
 from contextlib import contextmanager
@@ -9,33 +8,57 @@ from pathlib import Path
 
 from . import db
 
+try:
+    import fcntl
+except ModuleNotFoundError:      # Windows has no fcntl; msvcrt gives the same non-blocking file lock
+    fcntl = None
+    import msvcrt
+
 log = logging.getLogger("lead_engine")
+
+# msvcrt locks a byte range and blocks reads of it, so lock a byte far past the PID text
+_WIN_LOCK_OFFSET = 1 << 30
 
 
 class AlreadyRunning(Exception):
     pass
 
 
+def _try_lock(fh) -> bool:
+    try:
+        if fcntl:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            fh.seek(_WIN_LOCK_OFFSET)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+    except (BlockingIOError, PermissionError):
+        return False
+    return True
+
+
+def _unlock(fh) -> None:
+    if fcntl:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    else:
+        fh.seek(_WIN_LOCK_OFFSET)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 @contextmanager
 def run_lock(path: Path):
     """Exclusive, non-blocking lock. A second run raises AlreadyRunning."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fh = open(path, "a+")
-    try:
+    with open(path, "a+") as fh:
+        if not _try_lock(fh):
+            raise AlreadyRunning(f"another lead-engine command holds {path}")
         try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise AlreadyRunning(f"another lead-engine command holds {path}") from exc
-        fh.seek(0)
-        fh.truncate()
-        fh.write(str(os.getpid()))
-        fh.flush()
-        yield
-    finally:
-        try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            fh.seek(0)
+            fh.truncate()
+            fh.write(str(os.getpid()))
+            fh.flush()
+            yield
         finally:
-            fh.close()
+            _unlock(fh)
 
 
 LOCK_KEY = 815_204_311  # arbitrary, stable advisory-lock key for this app

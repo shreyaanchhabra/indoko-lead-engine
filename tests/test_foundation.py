@@ -92,8 +92,14 @@ def test_lock_blocks_second_run(tmp_path):
         with pytest.raises(AlreadyRunning):
             with run_lock(lock):
                 pass
+        assert lock.read_text().strip().isdigit()   # the PID stays readable while the lock is held
     with run_lock(lock):  # released after exit
         pass
+
+
+def test_env_file_saved_by_windows_editor(tmp_path):
+    (tmp_path / ".env").write_bytes(b"\xef\xbb\xbfEXA_API_KEY=k1\r\nGEMINI_API_KEY=k2\r\n")
+    assert parse_env_file(tmp_path / ".env") == {"EXA_API_KEY": "k1", "GEMINI_API_KEY": "k2"}
 
 
 def test_run_records_counts_and_errors(con):

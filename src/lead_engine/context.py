@@ -92,7 +92,7 @@ def setup_logging(data_dir: Path, verbose: bool = False) -> None:
     root = logging.getLogger("lead_engine")
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
     if not root.handlers:
-        fh = logging.FileHandler(logs / "lead_engine.log")
+        fh = logging.FileHandler(logs / "lead_engine.log", encoding="utf-8")
         fh.setFormatter(fmt)
         sh = logging.StreamHandler()
         sh.setFormatter(fmt)

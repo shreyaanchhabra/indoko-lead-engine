@@ -79,6 +79,17 @@ uv run lead-engine init --sheet      # local database + Sheet tabs
 uv run lead-engine check --live      # every key and API, once (Exa costs ~$0.007)
 ```
 
+**On Windows (PowerShell)**, use `Copy-Item` instead of `cp`, and leave out `caffeinate -i` (it is
+Mac-only; keep the laptop from sleeping during long runs instead):
+
+```powershell
+uv sync --extra postgres
+Copy-Item config.example.toml config.toml
+Copy-Item .env.example .env
+uv run pytest
+uv run lead-engine pipeline --limit 5 --no-draft
+```
+
 The Google service-account key lives outside the repo, with `chmod 600`. Share only the specific
 spreadsheet and Drive files with the service account's email.
 
